@@ -1,0 +1,117 @@
+services:
+  # 1. Reverse Proxy (HTTP & WebSocket Laravel Reverb)
+  nginx-proxy:
+    image: nginx:1.27-alpine
+    container_name: qurban-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ../docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+      - reverb
+    networks:
+      - qurban-network
+
+  # 2. Main Web Application (Laravel 13)
+  app:
+    image: ghcr.io/username/qurban-coupon-app:latest
+    container_name: qurban-app
+    restart: unless-stopped
+    command: ["app"]
+    env_file:
+      - .env.production
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    networks:
+      - qurban-network
+
+  # 3. Realtime WebSocket Server (Laravel Reverb)
+  reverb:
+    image: ghcr.io/username/qurban-coupon-app:latest
+    container_name: qurban-reverb
+    restart: unless-stopped
+    command: ["reverb"]
+    env_file:
+      - .env.production
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - qurban-network
+
+  # 4. Worker Distribusi & Audit Trail (Proses Scan QR & Cetak Struk)
+  worker-distribution:
+    image: ghcr.io/username/qurban-coupon-app:latest
+    restart: unless-stopped
+    command: ["worker-checkin"]
+    env_file:
+      - .env.production
+    deploy:
+      replicas: 2
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - qurban-network
+
+  # 5. Redis (Atomic Locks untuk Cegah Double-Scan Kupon + Queue Broker)
+  redis:
+    image: redis:7.4-alpine
+    container_name: qurban-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - qurban-network
+
+  # 6. Database MySQL 8.4 LTS
+  mysql:
+    image: mysql:8.4
+    container_name: qurban-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - qurban-network
+
+  # 7. Cloudflare Zero-Trust Tunnel (Aktif hanya saat mode Failover Proxmox VE)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: qurban-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN}
+    profiles:
+      - tunnel
+    depends_on:
+      - nginx-proxy
+    networks:
+      - qurban-network
+
+volumes:
+  redis-data:
+  mysql-data:
+
+networks:
+  qurban-network:
+    driver: bridge
