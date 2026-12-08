@@ -1,0 +1,65 @@
+services:
+  cloudflared-failover:
+    image: cloudflare/cloudflared:latest
+    container_name: qurban-tunnel-failover
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - app
+    networks:
+      - qurban-failover-net
+
+  app:
+    image: ghcr.io/username/qurban-app:latest
+    container_name: qurban-app-failover
+    restart: unless-stopped
+    command: ["app"]
+    env_file:
+      - .env.production
+    depends_on:
+      - redis
+      - mysql
+    networks:
+      - qurban-failover-net
+
+  worker-redeem:
+    image: ghcr.io/username/qurban-app:latest
+    restart: unless-stopped
+    command: ["worker-redeem"]
+    env_file:
+      - .env.production
+    depends_on:
+      - redis
+    networks:
+      - qurban-failover-net
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: qurban-redis-failover
+    restart: unless-stopped
+    volumes:
+      - redis-failover-data:/data
+    networks:
+      - qurban-failover-net
+
+  mysql:
+    image: mysql:8.4
+    container_name: qurban-mysql-failover
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - mysql-failover-data:/var/lib/mysql
+    networks:
+      - qurban-failover-net
+
+volumes:
+  redis-failover-data:
+  mysql-failover-data:
+
+networks:
+  qurban-failover-net:
+    driver: bridge

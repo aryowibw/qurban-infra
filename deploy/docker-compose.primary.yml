@@ -1,0 +1,69 @@
+services:
+  # Zero-Trust Ingress via Cloudflare Tunnel (Menyediakan HTTPS otomatis untuk Web Bluetooth)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: qurban-tunnel-primary
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - app
+    networks:
+      - qurban-net
+
+  app:
+    image: ghcr.io/username/qurban-app:latest
+    container_name: qurban-app
+    restart: unless-stopped
+    command: ["app"]
+    env_file:
+      - .env.production
+    depends_on:
+      - redis
+      - mysql
+    networks:
+      - qurban-net
+
+  worker-redeem:
+    image: ghcr.io/username/qurban-app:latest
+    restart: unless-stopped
+    command: ["worker-redeem"]
+    env_file:
+      - .env.production
+    deploy:
+      replicas: 2
+    depends_on:
+      - redis
+    networks:
+      - qurban-net
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: qurban-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    networks:
+      - qurban-net
+
+  mysql:
+    image: mysql:8.4
+    container_name: qurban-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - qurban-net
+
+volumes:
+  redis-data:
+  mysql-data:
+
+networks:
+  qurban-net:
+    driver: bridge
